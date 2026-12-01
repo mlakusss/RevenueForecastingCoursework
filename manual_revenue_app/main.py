@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
     QLabel, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QMessageBox,
     QComboBox, QDoubleSpinBox, QSpinBox, QProgressBar, QTextEdit, QFormLayout, QGroupBox,
     QFileDialog, QLineEdit, QScrollArea, QTabWidget)
-from .config import FEATURES, DATA_DIR, RESULTS_DIR, MODEL_DIR
+from .config import FEATURES, FEATURE_INFO, FEATURE_GROUPS, DATA_DIR, RESULTS_DIR, MODEL_DIR
 from .data_service import load_splits
 from .workers import TrainingWorker
 from .algorithms import load_model, inverse_signed_log
@@ -91,7 +91,8 @@ class MainWindow(QMainWindow):
         w,l=self._page("Обучение моделей","Обучение выполняется в отдельном потоке — окно остаётся отзывчивым.")
         form=QGroupBox("Параметры обучения"); f=QFormLayout(form)
         self.alg=QComboBox(); self.alg.addItems(["Add-Del + Ridge (ручные)", "Genetic Programming (ручной)", "Elastic Net (ручной)", "Ridge Regression (базовая)"])
-        self.sample=QSpinBox(); self.sample.setRange(1000,200000); self.sample.setValue(30000); self.sample.setSingleStep(5000)
+        self.sample=QSpinBox(); self.sample.setRange(1000,1100000); self.sample.setValue(100000); self.sample.setSingleStep(25000)
+        self.sample.setToolTip("Максимум строк из train. Укажите 1 043 370, чтобы использовать всю обучающую выборку, если она содержит столько строк.")
         self.alpha=QDoubleSpinBox(); self.alpha.setRange(0.0001,1000); self.alpha.setValue(0.5); self.alpha.setDecimals(4)
         self.epochs=QSpinBox(); self.epochs.setRange(100,10000); self.epochs.setValue(1200); self.epochs.setSingleStep(100)
         self.pop=QSpinBox(); self.pop.setRange(20,500); self.pop.setValue(70)
@@ -100,12 +101,14 @@ class MainWindow(QMainWindow):
         self.en_alpha=QDoubleSpinBox(); self.en_alpha.setRange(0.0001,10); self.en_alpha.setDecimals(4); self.en_alpha.setValue(0.03)
         self.l1_ratio=QDoubleSpinBox(); self.l1_ratio.setRange(0.0,1.0); self.l1_ratio.setSingleStep(0.1); self.l1_ratio.setValue(0.5)
         self.max_features=QSpinBox(); self.max_features.setRange(1,len(FEATURES)); self.max_features.setValue(8)
-        f.addRow("Алгоритм",self.alg); f.addRow("Размер обучающей подвыборки",self.sample)
+        f.addRow("Алгоритм",self.alg); f.addRow("Максимум строк train (1 043 370 — вся выборка)",self.sample)
         f.addRow("Ridge / Add-Del alpha",self.alpha); f.addRow("Итерации регрессии",self.epochs)
         f.addRow("Elastic Net alpha",self.en_alpha); f.addRow("Elastic Net l1_ratio",self.l1_ratio)
         f.addRow("Add-Del максимум признаков",self.max_features)
         f.addRow("GP размер популяции",self.pop); f.addRow("GP поколения",self.gens); f.addRow("GP глубина дерева",self.depth)
         l.addWidget(form)
+        note = QLabel("GP оценивает приспособленность на фиксированной подвыборке до 2 500 строк для ускорения эволюции. Validation и Test используются полностью.")
+        note.setWordWrap(True); note.setObjectName("muted"); l.addWidget(note)
         self.train_btn=QPushButton("Начать обучение"); self.train_btn.clicked.connect(self.start_training); l.addWidget(self.train_btn)
         self.progress=QProgressBar(); l.addWidget(self.progress)
         self.train_log=QTextEdit(); self.train_log.setReadOnly(True); l.addWidget(self.train_log,1)
@@ -116,16 +119,57 @@ class MainWindow(QMainWindow):
         self.model_choice=QComboBox(); self.model_choice.addItems(["Add-Del + Ridge","Genetic Programming","Elastic Net","Ridge Regression"])
         self.forecast_kinds=["adddel","gp","elasticnet","ridge"]
         l.addWidget(QLabel("Модель")); l.addWidget(self.model_choice)
-        form=QGroupBox("Финансовые показатели"); grid=QFormLayout(form)
-        self.inputs={}
-        for feature in FEATURES:
-            spin=QDoubleSpinBox(); spin.setRange(-1e12,1e12); spin.setDecimals(2); spin.setMaximumWidth(260)
-            spin.setValue(0.0); self.inputs[feature]=spin
-            grid.addRow(feature,spin)
-        scroll=QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(form); l.addWidget(scroll,1)
-        btn=QPushButton("Рассчитать прогноз"); btn.clicked.connect(self.predict_manual); l.addWidget(btn)
-        self.forecast_result=QLabel("Результат появится здесь"); self.forecast_result.setStyleSheet("font-size:18pt;font-weight:700;color:#77b7ff;")
-        l.addWidget(self.forecast_result); l.addStretch()
+
+        scroll_content = QWidget()
+        content_layout = QVBoxLayout(scroll_content)
+        content_layout.setContentsMargins(4, 4, 4, 4)
+        content_layout.setSpacing(12)
+        self.inputs = {}
+
+        for group_name in FEATURE_GROUPS:
+            group_box = QGroupBox(group_name)
+            group_form = QFormLayout(group_box)
+            for feature in FEATURES:
+                info = FEATURE_INFO[feature]
+                if info["group"] != group_name:
+                    continue
+                title = QLabel(
+                    f"<b>{info['name']}</b><br>"
+                    f"<span style='color:#cbd5e1'>{feature}</span>"
+                )
+                title.setMinimumWidth(300)
+                title.setToolTip(info["description"])
+                spin = QDoubleSpinBox()
+                spin.setRange(-1e12, 1e12)
+                spin.setDecimals(2)
+                spin.setMaximumWidth(280)
+                spin.setValue(0.0)
+                spin.setToolTip(info["description"] + "\nКод исходного признака: " + feature)
+                self.inputs[feature] = spin
+                group_form.addRow(title, spin)
+            content_layout.addWidget(group_box)
+
+        help_text = QLabel(
+            "Заполняйте значения в тех же единицах измерения, что и исходный датасет. "
+            "Не переводите рубли в тысячи рублей или обратно без соответствующего пересчёта."
+        )
+        help_text.setWordWrap(True)
+        help_text.setObjectName("muted")
+        content_layout.addWidget(help_text)
+        content_layout.addStretch()
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(scroll_content)
+        l.addWidget(scroll, 1)
+
+        btn=QPushButton("Рассчитать прогноз")
+        btn.clicked.connect(self.predict_manual)
+        l.addWidget(btn)
+        self.forecast_result=QLabel("Результат появится здесь")
+        self.forecast_result.setWordWrap(True)
+        self.forecast_result.setStyleSheet("font-size:18pt;font-weight:700;color:#77b7ff;")
+        l.addWidget(self.forecast_result)
         return w
 
     def _compare_page(self):
@@ -173,10 +217,26 @@ class MainWindow(QMainWindow):
         self.train_log.append(f"\nГотово. Файл модели: {result['model_path']}")
         self.train_log.append(f"Validation: {result['validation']}")
         self.train_log.append(f"Test: {result['test']}")
-        if result.get("formula"): self.train_log.append("Лучшая формула / состав признаков: "+result["formula"])
-        if result.get("features"): self.train_log.append("Используемые признаки: "+", ".join(result["features"]))
+        if result.get("formula"):
+            self.train_log.append(
+                "Формула GP (в пространстве преобразованных признаков и signed-log целевой переменной): "
+                + result["formula"]
+            )
+        if result.get("features"):
+            pretty = [
+                f"{FEATURE_INFO.get(code, {}).get('name', code)} ({code})"
+                for code in result["features"]
+            ]
+            self.train_log.append("Фактически используемые признаки: " + "; ".join(pretty))
         self.refresh_table()
-        QMessageBox.information(self,"Обучение завершено","Модель обучена и сохранена.")
+        if result.get("test", {}).get("R2", 0) < 0:
+            QMessageBox.warning(
+                self, "Низкое качество модели",
+                "У модели отрицательный R² на Test. На этой выборке она уступает простому прогнозу средним значением. "
+                "Не рекомендуется использовать её как основную модель прогноза."
+            )
+        else:
+            QMessageBox.information(self,"Обучение завершено","Модель обучена и сохранена.")
 
     def on_failed(self,message):
         self.train_btn.setEnabled(True); self.train_log.append("ОШИБКА: "+message)
@@ -205,17 +265,35 @@ class MainWindow(QMainWindow):
         for k in keys:
             r=self.results[k]; ax.scatter(r.get("actual_sample",[]),r.get("predicted_sample",[]),s=9,alpha=.35,label=names.get(k,k))
         ax.set_xlabel("Фактическая выручка"); ax.set_ylabel("Предсказанная выручка"); ax.set_title("Фактические и предсказанные значения (validation)"); ax.legend(); ax.grid(alpha=.2); fig.tight_layout(); self.scatter_canvas.draw()
-        fig=self.history_canvas.figure; fig.clear(); ax=fig.add_subplot(111)
-        for k in keys:
-            hist=self.results[k].get("history",[])
-            if k=="gp":
-                vals=[h.get("best_fitness") for h in hist if isinstance(h,dict) and "best_fitness" in h]
-            elif k=="adddel":
-                vals=[h.get("mae") for h in hist if isinstance(h,dict) and "mae" in h]
+        # Истории разных алгоритмов имеют разные функции качества и шкалы.
+        # Поэтому отображаем их на отдельных осях, не сравнивая значения напрямую.
+        fig=self.history_canvas.figure; fig.clear()
+        plot_specs = [
+            ("adddel", "Add-Del: MAE отбора признаков", "mae"),
+            ("gp", "GP: fitness", "best_fitness"),
+            ("elasticnet", "Elastic Net: функция потерь", "loss"),
+            ("ridge", "Ridge: функция потерь", "loss"),
+        ]
+        for i, (kind, title, field) in enumerate(plot_specs, start=1):
+            ax=fig.add_subplot(2, 2, i)
+            result=self.results.get(kind)
+            if result:
+                hist=result.get("history", [])
+                if kind in ("adddel", "gp"):
+                    vals=[h.get(field) for h in hist if isinstance(h,dict) and field in h]
+                else:
+                    vals=[v for v in hist if isinstance(v,(int,float))]
+                if vals:
+                    ax.plot(range(1,len(vals)+1), vals, marker=".", linewidth=1.5)
+                else:
+                    ax.text(.5,.5,"Нет истории",ha="center",va="center",transform=ax.transAxes)
             else:
-                vals=[v for v in hist if isinstance(v,(int,float))]
-            if vals: ax.plot(range(1,len(vals)+1),vals,label=names.get(k,k))
-        ax.set_title("Изменение функции ошибки"); ax.set_xlabel("Шаг / поколение"); ax.set_ylabel("Ошибка в преобразованной шкале"); ax.legend(); ax.grid(alpha=.2); fig.tight_layout(); self.history_canvas.draw()
+                ax.text(.5,.5,"Модель ещё не обучена",ha="center",va="center",transform=ax.transAxes)
+            ax.set_title(title)
+            ax.set_xlabel("Шаг / поколение")
+            ax.set_ylabel("Значение функции")
+            ax.grid(alpha=.2)
+        fig.tight_layout(); self.history_canvas.draw()
 
     def predict_manual(self):
         kind=self.forecast_kinds[self.model_choice.currentIndex()]
@@ -227,7 +305,10 @@ class MainWindow(QMainWindow):
             x=np.array([[self.inputs[f].value() for f in features]],dtype=float)
             xp=pre.transform(x)
             pred=float(inverse_signed_log(model.predict_transformed(xp))[0])
-            self.forecast_result.setText(f"Прогноз выручки: {pred:,.2f}")
+            self.forecast_result.setText(
+            f"Прогноз выручки: {pred:,.2f}\n"
+            "Оценка модели не является гарантией фактической выручки."
+        )
         except Exception as e:
             QMessageBox.critical(self,"Ошибка прогноза",str(e))
 
