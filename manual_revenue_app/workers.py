@@ -27,6 +27,7 @@ class TrainingWorker(QThread):
             ytrp = np.sign(ytr) * np.log1p(np.abs(ytr))
             yvp = np.sign(yv) * np.log1p(np.abs(yv))
             selected_features = list(FEATURES)
+            reported_features = list(FEATURES)
 
             if self.algorithm == "adddel":
                 # Отбор признаков выполняем на небольшой фиксированной подвыборке,
@@ -45,6 +46,7 @@ class TrainingWorker(QThread):
                 selector.fit(X_inner_train, ytrp[inner_train], X_inner_val, ytrp[inner_val], FEATURES,
                     lambda i,n,msg: self.progress.emit(min(90, int(i/max(n,1)*90)), msg))
                 idx = selector.selected_indices_; selected_features = selector.selected_features_
+                reported_features = list(selected_features)
                 # После выбора признаков переобучаем препроцессор и регрессор на всём train.
                 pre = ManualPreprocessor().fit(Xtr[:, idx])
                 Xtrp, Xvp = pre.transform(Xtr[:, idx]), pre.transform(Xv[:, idx])
@@ -69,6 +71,8 @@ class TrainingWorker(QThread):
                 model.fit(Xtrp,ytrp,cb)
                 history = getattr(model,"history",getattr(model,"loss_history",[]))
                 formula = model.formula(FEATURES) if self.algorithm == "gp" else None
+                if self.algorithm == "gp":
+                    reported_features = [FEATURES[i] for i in model.used_feature_indices()]
                 kind_for_file = self.algorithm
 
             pv=model.predict_transformed(Xvp); pt=model.predict_transformed(Xtp)
@@ -78,7 +82,8 @@ class TrainingWorker(QThread):
             filename=MODEL_DIR/f"manual_{kind_for_file}.pkl"
             save_model(filename,kind_for_file,pre,model,selected_features)
             self.completed.emit({"algorithm":kind_for_file,"validation":val_metrics,"test":test_metrics,
-                "model_path":str(filename),"formula":formula,"history":history,"features":selected_features,
+                "model_path":str(filename),"formula":formula,"history":history,"features":reported_features,
+                "input_features":selected_features,
                 "actual_sample":yv[chart_idx].tolist(),"predicted_sample":val_pred[chart_idx].tolist()})
         except Exception as exc:
             self.failed.emit(f"{type(exc).__name__}: {exc}")
