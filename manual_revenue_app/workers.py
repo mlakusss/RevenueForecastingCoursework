@@ -80,10 +80,18 @@ class TrainingWorker(QThread):
             val_metrics=metrics(yv,val_pred); test_metrics=metrics(yt,inverse_signed_log(pt))
             chart_idx=np.random.default_rng(7).choice(len(yv),min(1200,len(yv)),replace=False)
             filename=MODEL_DIR/f"manual_{kind_for_file}.pkl"
-            save_model(filename,kind_for_file,pre,model,selected_features)
-            self.completed.emit({"algorithm":kind_for_file,"validation":val_metrics,"test":test_metrics,
-                "model_path":str(filename),"formula":formula,"history":history,"features":reported_features,
-                "input_features":selected_features,
-                "actual_sample":yv[chart_idx].tolist(),"predicted_sample":val_pred[chart_idx].tolist()})
+            metadata = {
+                "validation": val_metrics,
+                "test": test_metrics,
+                "formula": formula,
+                "history": history,
+                "features": reported_features,
+                "input_features": selected_features,
+                "actual_sample": yv[chart_idx].tolist(),
+                "predicted_sample": val_pred[chart_idx].tolist(),
+                "train_rows": int(len(ytr)),
+            }
+            save_model(filename,kind_for_file,pre,model,selected_features,metadata=metadata)
+            self.completed.emit({"algorithm":kind_for_file,**metadata,"model_path":str(filename)})
         except Exception as exc:
             self.failed.emit(f"{type(exc).__name__}: {exc}")
