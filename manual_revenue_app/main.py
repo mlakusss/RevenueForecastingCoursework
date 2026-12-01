@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
 from .config import FEATURES, FEATURE_INFO, FEATURE_GROUPS, DATA_DIR, RESULTS_DIR, MODEL_DIR
 from .data_service import load_splits, arrays
 from .workers import TrainingWorker
-from .algorithms import load_model, load_model_metadata, inverse_signed_log, metrics
+from .algorithms import load_model, load_model_metadata, save_model, inverse_signed_log, metrics
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 
@@ -403,17 +403,20 @@ class MainWindow(QMainWindow):
                         reported_features = list(features)
                         formula = "Ridge + Add-Del: " + ", ".join(features) if kind == "adddel" else None
                         history = getattr(model, "loss_history", [])
-                    self.results[kind] = {
-                        "algorithm": kind,
+                    metadata = {
                         "validation": metrics(yv, val_prediction),
                         "test": metrics(yt, test_prediction),
-                        "model_path": str(path),
                         "formula": formula,
                         "history": history,
                         "features": reported_features,
                         "input_features": list(features),
                         "actual_sample": yv[chart_idx].tolist(),
                         "predicted_sample": val_prediction[chart_idx].tolist(),
+                    }
+                    # Однократно дополняем старый файл метаданными, не переобучая модель.
+                    save_model(path, kind, pre, model, features, metadata=metadata)
+                    self.results[kind] = {
+                        "algorithm": kind, **metadata, "model_path": str(path)
                     }
             except Exception as exc:
                 self.train_log.append(
