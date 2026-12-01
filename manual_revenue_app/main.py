@@ -203,8 +203,16 @@ class MainWindow(QMainWindow):
         row.addWidget(self.analysis_model,1)
         l.addLayout(row)
 
-        self.error_canvas=FigureCanvas(Figure(figsize=(10,5)))
+        self.error_canvas=FigureCanvas(Figure(figsize=(10,4.4)))
         l.addWidget(self.error_canvas,1)
+        self.group_table=QTableWidget(0,5)
+        self.group_table.setHorizontalHeaderLabels([
+            "Масштаб выручки", "Наблюдений", "MAE", "Медиана |ошибки|", "Ошибка ≤ 20%"
+        ])
+        self.group_table.horizontalHeader().setStretchLastSection(True)
+        self.group_table.verticalHeader().setVisible(False)
+        self.group_table.setMaximumHeight(155)
+        l.addWidget(self.group_table)
         self.analysis_note=QLabel(
             "После обучения здесь появится диагностика. Группы формируются по тертилям фактической выручки "
             "в диагностической выборке validation."
@@ -262,9 +270,18 @@ class MainWindow(QMainWindow):
         labels=["Низкая","Средняя","Высокая"]
         group_mae=[]
         group_counts=[]
+        group_stats=[]
         for mask in masks:
-            group_counts.append(int(mask.sum()))
-            group_mae.append(float(np.mean(np.abs(residual[mask]))) if mask.any() else 0.0)
+            count=int(mask.sum())
+            group_counts.append(count)
+            abs_errors=np.abs(residual[mask])
+            mae=float(np.mean(abs_errors)) if count else 0.0
+            median_ae=float(np.median(abs_errors)) if count else 0.0
+            group_mae.append(mae)
+            group_nonzero=np.abs(actual[mask]) > 1e-12
+            group_relative=(abs_errors[group_nonzero] / np.abs(actual[mask][group_nonzero]) * 100)
+            within_20=float(np.mean(group_relative <= 20) * 100) if len(group_relative) else float("nan")
+            group_stats.append((count,mae,median_ae,within_20))
         axes[1,0].bar(labels,group_mae)
         axes[1,0].set_title("MAE по масштабу выручки")
         axes[1,0].set_ylabel("MAE")
@@ -291,6 +308,21 @@ class MainWindow(QMainWindow):
 
         fig.tight_layout()
         self.error_canvas.draw()
+
+        self.group_table.setRowCount(0)
+        for label, (count, mae, median_ae, within_20) in zip(labels, group_stats):
+            row=self.group_table.rowCount()
+            self.group_table.insertRow(row)
+            values=[
+                label,
+                f"{count:,}",
+                f"{mae:,.2f}",
+                f"{median_ae:,.2f}",
+                f"{within_20:.1f}%" if np.isfinite(within_20) else "н/д",
+            ]
+            for column,value in enumerate(values):
+                self.group_table.setItem(row,column,QTableWidgetItem(value))
+
         excluded_zero = int((~nonzero_actual).sum())
         self.analysis_note.setText(
             f"Показано наблюдений: {len(actual):,}. Остаток = прогноз − факт. "
@@ -376,6 +408,9 @@ class MainWindow(QMainWindow):
             self.analysis_model.addItem(labels.get(kind,kind),kind)
         if current in self.results:
             self.analysis_model.setCurrentIndex(self.analysis_model.findData(current))
+        if "elasticnet" in self.results and not getattr(self, "_analysis_default_set", False):
+            self.analysis_model.setCurrentIndex(self.analysis_model.findData("elasticnet"))
+            self._analysis_default_set = True
         self.analysis_model.blockSignals(False)
         self.draw_charts()
         self.draw_error_analysis()
