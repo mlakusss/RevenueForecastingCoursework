@@ -29,6 +29,10 @@ QHeaderView::section { color: #ffffff; background: #334155; padding: 7px; border
 QProgressBar { color: #ffffff; background: #0f172a; border: 1px solid #64748b; border-radius: 6px; text-align: center; }
 QProgressBar::chunk { background: #2563eb; border-radius: 5px; }
 QScrollArea { border: none; background: transparent; }
+QTabWidget::pane { background: #1e293b; border: 1px solid #475569; border-radius: 8px; }
+QTabBar::tab { color: #cbd5e1; background: #0f172a; border: 1px solid #475569; padding: 9px 16px; margin-right: 3px; border-top-left-radius: 6px; border-top-right-radius: 6px; }
+QTabBar::tab:selected { color: #ffffff; background: #2563eb; border-color: #3b82f6; }
+QTabBar::tab:hover:!selected { color: #ffffff; background: #334155; }
 """
 
 class MainWindow(QMainWindow):
