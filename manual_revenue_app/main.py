@@ -269,7 +269,7 @@ class MainWindow(QMainWindow):
         axes[2].ticklabel_format(style="plain",axis="y",useOffset=False)
         axes[2].grid(axis="y",alpha=.2)
         for i,(value,count) in enumerate(zip(group_mae,group_counts)):
-            axes[2].text(i,value,f"{value:,.0f}\\n(n={count})",ha="center",va="bottom",fontsize=8)
+            axes[2].text(i,value,f"{value:,.0f}\n(n={count})",ha="center",va="bottom",fontsize=8)
 
         fig.tight_layout()
         self.error_canvas.draw()
