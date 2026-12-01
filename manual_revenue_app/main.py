@@ -7,9 +7,9 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
     QComboBox, QDoubleSpinBox, QSpinBox, QProgressBar, QTextEdit, QFormLayout, QGroupBox,
     QFileDialog, QLineEdit, QScrollArea, QTabWidget)
 from .config import FEATURES, FEATURE_INFO, FEATURE_GROUPS, DATA_DIR, RESULTS_DIR, MODEL_DIR
-from .data_service import load_splits
+from .data_service import load_splits, arrays
 from .workers import TrainingWorker
-from .algorithms import load_model, inverse_signed_log
+from .algorithms import load_model, load_model_metadata, inverse_signed_log, metrics
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 
@@ -43,7 +43,9 @@ class MainWindow(QMainWindow):
         self.splits = None
         self.results = {}
         self.models = {}
+        self.loaded_models = {}
         self._build()
+        self.restore_saved_models()
 
     def _build(self):
         central = QWidget(); self.setCentralWidget(central)
@@ -116,7 +118,7 @@ class MainWindow(QMainWindow):
         profile_note.setWordWrap(True); profile_note.setObjectName("muted"); l.addWidget(profile_note)
         note = QLabel("Add-Del выбирает признаки на внутренней подвыборке до 5 000 строк, затем Ridge обучается на заданном объёме train. GP оценивает приспособленность на фиксированной подвыборке до 2 500 строк. Validation и Test используются полностью.")
         note.setWordWrap(True); note.setObjectName("muted"); l.addWidget(note)
-        self.train_btn=QPushButton("Начать обучение"); self.train_btn.clicked.connect(self.start_training); l.addWidget(self.train_btn)
+        self.train_btn=QPushButton("Обучить / переобучить выбранную модель"); self.train_btn.clicked.connect(self.start_training); l.addWidget(self.train_btn)
         self.progress=QProgressBar(); l.addWidget(self.progress)
         self.train_log=QTextEdit(); self.train_log.setReadOnly(True); l.addWidget(self.train_log,1)
         return w
@@ -353,6 +355,85 @@ class MainWindow(QMainWindow):
 
     def show_page(self,key): self.stack.setCurrentWidget(self.pages[key])
 
+    def restore_saved_models(self):
+        """Загружает модели и сохранённые результаты без повторного обучения."""
+        legacy = []
+        loaded = []
+        for kind in ("adddel", "gp", "elasticnet", "ridge"):
+            path = MODEL_DIR / f"manual_{kind}.pkl"
+            if not path.exists():
+                continue
+            try:
+                loaded_kind, pre, model, features = load_model(path)
+                self.models[kind] = str(path)
+                self.loaded_models[kind] = (pre, model, features)
+                metadata = load_model_metadata(path)
+                if metadata and all(key in metadata for key in ("validation", "test", "actual_sample", "predicted_sample")):
+                    self.results[kind] = {
+                        "algorithm": loaded_kind, **metadata, "model_path": str(path)
+                    }
+                else:
+                    legacy.append((kind, pre, model, features, path))
+                loaded.append(kind)
+            except Exception as exc:
+                self.train_log.append(f"Не удалось загрузить {path.name}: {type(exc).__name__}: {exc}")
+
+        # Старые .pkl содержат сами модели, но ещё не содержат метрики и графики.
+        # В таком случае оцениваем готовую модель на сохранённых split-файлах — без fit().
+        if legacy:
+            try:
+                if self.splits is None:
+                    self.splits = load_splits()
+                Xv, yv = arrays(self.splits["validation"])
+                Xt, yt = arrays(self.splits["test"])
+                chart_idx = np.random.default_rng(7).choice(len(yv), min(1200, len(yv)), replace=False)
+                for kind, pre, model, features, path in legacy:
+                    indices = [FEATURES.index(feature) for feature in features]
+                    val_prediction = inverse_signed_log(
+                        model.predict_transformed(pre.transform(Xv[:, indices]))
+                    )
+                    test_prediction = inverse_signed_log(
+                        model.predict_transformed(pre.transform(Xt[:, indices]))
+                    )
+                    if kind == "gp":
+                        reported_features = [FEATURES[i] for i in model.used_feature_indices()]
+                        formula = model.formula(FEATURES)
+                        history = getattr(model, "history", [])
+                    else:
+                        reported_features = list(features)
+                        formula = "Ridge + Add-Del: " + ", ".join(features) if kind == "adddel" else None
+                        history = getattr(model, "loss_history", [])
+                    self.results[kind] = {
+                        "algorithm": kind,
+                        "validation": metrics(yv, val_prediction),
+                        "test": metrics(yt, test_prediction),
+                        "model_path": str(path),
+                        "formula": formula,
+                        "history": history,
+                        "features": reported_features,
+                        "input_features": list(features),
+                        "actual_sample": yv[chart_idx].tolist(),
+                        "predicted_sample": val_prediction[chart_idx].tolist(),
+                    }
+            except Exception as exc:
+                self.train_log.append(
+                    "Сохранённые модели загружены для прогноза, но восстановить старые метрики не удалось. "
+                    f"Причина: {type(exc).__name__}: {exc}"
+                )
+
+        if loaded:
+            names = {"adddel": "Add-Del + Ridge", "gp": "Genetic Programming",
+                     "elasticnet": "Elastic Net", "ridge": "Ridge"}
+            self.train_log.append("Автоматически загружены сохранённые модели: " +
+                                  ", ".join(names[k] for k in loaded) + ". Повторное обучение не требуется.")
+            self.data_status.setText(
+                "Сохранённые модели загружены: " + ", ".join(names[k] for k in loaded)
+            )
+            if self.results:
+                self.refresh_table()
+        else:
+            self.data_status.setText("Сохранённых моделей пока нет — обучите первую модель.")
+
     def load_data(self):
         try:
             self.splits=load_splits()
@@ -381,6 +462,11 @@ class MainWindow(QMainWindow):
         self.train_btn.setEnabled(True); self.progress.setValue(100)
         kind=result["algorithm"]; self.results[kind]=result
         self.models[kind]=result["model_path"]
+        try:
+            _, pre, model, features = load_model(result["model_path"])
+            self.loaded_models[kind] = (pre, model, features)
+        except Exception as exc:
+            self.train_log.append(f"Предупреждение: модель сохранена, но не загружена в память: {exc}")
         self.train_log.append(f"\nГотово. Файл модели: {result['model_path']}")
         self.train_log.append(f"Validation: {result['validation']}")
         self.train_log.append(f"Test: {result['test']}")
@@ -481,7 +567,11 @@ class MainWindow(QMainWindow):
         if not path.exists():
             QMessageBox.warning(self,"Нет модели","Сначала обучите выбранную модель на странице «Обучение моделей»."); return
         try:
-            loaded_kind,pre,model,features=load_model(path)
+            if kind in self.loaded_models:
+                pre,model,features=self.loaded_models[kind]
+            else:
+                loaded_kind,pre,model,features=load_model(path)
+                self.loaded_models[kind]=(pre,model,features)
             x=np.array([[self.inputs[f].value() for f in features]],dtype=float)
             xp=pre.transform(x)
             pred=float(inverse_signed_log(model.predict_transformed(xp))[0])
