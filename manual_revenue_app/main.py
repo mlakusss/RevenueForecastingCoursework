@@ -1,0 +1,252 @@
+import sys, csv
+from pathlib import Path
+import numpy as np
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QLabel, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QMessageBox,
+    QComboBox, QDoubleSpinBox, QSpinBox, QProgressBar, QTextEdit, QFormLayout, QGroupBox,
+    QFileDialog, QLineEdit, QScrollArea, QTabWidget)
+from .config import FEATURES, DATA_DIR, RESULTS_DIR, MODEL_DIR
+from .data_service import load_splits
+from .workers import TrainingWorker
+from .algorithms import load_model, inverse_signed_log
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
+from matplotlib.figure import Figure
+
+STYLE = """
+QMainWindow, QWidget { background: #111827; color: #f3f4f6; font-family: Segoe UI; font-size: 10pt; }
+QLabel { color: #f3f4f6; }
+QLabel#title { font-size: 22pt; font-weight: 700; color: #ffffff; }
+QLabel#muted { color: #cbd5e1; }
+QPushButton { color: #ffffff; background: #2563eb; border: 1px solid #3b82f6; border-radius: 8px; padding: 10px 14px; font-weight: 600; }
+QPushButton:hover { background: #1d4ed8; }
+QPushButton:disabled { color: #94a3b8; background: #334155; border-color: #475569; }
+QGroupBox { color: #f8fafc; background: #1e293b; border: 1px solid #475569; border-radius: 10px; margin-top: 12px; padding: 12px; font-weight: 600; }
+QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 5px; color: #bfdbfe; }
+QTableWidget, QTextEdit, QLineEdit, QDoubleSpinBox, QSpinBox, QComboBox { color: #f8fafc; background: #0f172a; selection-background-color: #1d4ed8; border: 1px solid #64748b; border-radius: 6px; padding: 6px; gridline-color: #475569; }
+QComboBox QAbstractItemView { color: #f8fafc; background: #0f172a; selection-background-color: #1d4ed8; }
+QHeaderView::section { color: #ffffff; background: #334155; padding: 7px; border: 1px solid #475569; }
+QProgressBar { color: #ffffff; background: #0f172a; border: 1px solid #64748b; border-radius: 6px; text-align: center; }
+QProgressBar::chunk { background: #2563eb; border-radius: 5px; }
+QScrollArea { border: none; background: transparent; }
+"""
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Revenue Forecast — ручные ML-алгоритмы")
+        self.resize(1320, 850)
+        self.splits = None
+        self.results = {}
+        self.models = {}
+        self._build()
+
+    def _build(self):
+        central = QWidget(); self.setCentralWidget(central)
+        outer = QHBoxLayout(central); outer.setContentsMargins(0,0,0,0); outer.setSpacing(0)
+        side = QWidget(); side.setFixedWidth(235); side.setStyleSheet("background:#0b1220;")
+        sl = QVBoxLayout(side); sl.setContentsMargins(18,24,18,18)
+        brand = QLabel("REVENUE\nFORECAST"); brand.setStyleSheet("font-size:18pt;font-weight:800;color:#77b7ff;")
+        sl.addWidget(brand); sl.addSpacing(25)
+        self.stack = QStackedWidget()
+        self.pages = {}
+        for key, label in [("home","Обзор"),("train","Обучение моделей"),("forecast","Прогноз"),("compare","Сравнение")]:
+            b = QPushButton(label); b.clicked.connect(lambda checked=False, k=key: self.show_page(k)); sl.addWidget(b)
+        sl.addStretch()
+        sl.addWidget(QLabel("Ручные алгоритмы\nNumPy · PySide6"))
+        outer.addWidget(side); outer.addWidget(self.stack,1)
+        self.pages["home"] = self._home_page()
+        self.pages["train"] = self._train_page()
+        self.pages["forecast"] = self._forecast_page()
+        self.pages["compare"] = self._compare_page()
+        for p in self.pages.values(): self.stack.addWidget(p)
+        self.show_page("home")
+
+    def _page(self, title, subtitle):
+        w=QWidget(); l=QVBoxLayout(w); l.setContentsMargins(30,26,30,26); l.setSpacing(16)
+        t=QLabel(title); t.setObjectName("title"); l.addWidget(t)
+        s=QLabel(subtitle); s.setObjectName("muted"); l.addWidget(s)
+        return w,l
+
+    def _home_page(self):
+        w,l=self._page("Прогнозирование выручки","Исследовательское desktop-приложение для финансовых показателей организаций.")
+        box=QGroupBox("Что реализовано вручную"); bl=QVBoxLayout(box)
+        bl.addWidget(QLabel("• Add-Del: ручной жадный отбор признаков с добавлением и удалением; итоговая Ridge-регрессия"))
+        bl.addWidget(QLabel("• Genetic Programming: деревья формул, турнирный отбор, скрещивание, мутация и элитизм"))
+        bl.addWidget(QLabel("• Elastic Net: ручной координатный спуск с L1- и L2-регуляризацией"))
+        bl.addWidget(QLabel("• Ridge Regression: дополнительная базовая модель для контроля качества"))
+        bl.addWidget(QLabel("• Предобработка: медианная импутация, signed-log и стандартизация"))
+        l.addWidget(box)
+        self.data_status=QLabel("Данные ещё не загружены")
+        l.addWidget(self.data_status)
+        row=QHBoxLayout()
+        load=QPushButton("Загрузить train / validation / test"); load.clicked.connect(self.load_data)
+        row.addWidget(load); l.addLayout(row)
+        note=QLabel("Обучение: показатели предыдущего года → выручка следующего года. Ручной прогноз переносит эту зависимость на выбранный будущий период.")
+        note.setWordWrap(True); note.setObjectName("muted"); l.addWidget(note)
+        l.addStretch()
+        return w
+
+    def _train_page(self):
+        w,l=self._page("Обучение моделей","Обучение выполняется в отдельном потоке — окно остаётся отзывчивым.")
+        form=QGroupBox("Параметры обучения"); f=QFormLayout(form)
+        self.alg=QComboBox(); self.alg.addItems(["Add-Del + Ridge (ручные)", "Genetic Programming (ручной)", "Elastic Net (ручной)", "Ridge Regression (базовая)"])
+        self.sample=QSpinBox(); self.sample.setRange(1000,200000); self.sample.setValue(30000); self.sample.setSingleStep(5000)
+        self.alpha=QDoubleSpinBox(); self.alpha.setRange(0.0001,1000); self.alpha.setValue(0.5); self.alpha.setDecimals(4)
+        self.epochs=QSpinBox(); self.epochs.setRange(100,10000); self.epochs.setValue(1200); self.epochs.setSingleStep(100)
+        self.pop=QSpinBox(); self.pop.setRange(20,500); self.pop.setValue(70)
+        self.gens=QSpinBox(); self.gens.setRange(2,200); self.gens.setValue(18)
+        self.depth=QSpinBox(); self.depth.setRange(2,9); self.depth.setValue(5)
+        self.en_alpha=QDoubleSpinBox(); self.en_alpha.setRange(0.0001,10); self.en_alpha.setDecimals(4); self.en_alpha.setValue(0.03)
+        self.l1_ratio=QDoubleSpinBox(); self.l1_ratio.setRange(0.0,1.0); self.l1_ratio.setSingleStep(0.1); self.l1_ratio.setValue(0.5)
+        self.max_features=QSpinBox(); self.max_features.setRange(1,len(FEATURES)); self.max_features.setValue(8)
+        f.addRow("Алгоритм",self.alg); f.addRow("Размер обучающей подвыборки",self.sample)
+        f.addRow("Ridge / Add-Del alpha",self.alpha); f.addRow("Итерации регрессии",self.epochs)
+        f.addRow("Elastic Net alpha",self.en_alpha); f.addRow("Elastic Net l1_ratio",self.l1_ratio)
+        f.addRow("Add-Del максимум признаков",self.max_features)
+        f.addRow("GP размер популяции",self.pop); f.addRow("GP поколения",self.gens); f.addRow("GP глубина дерева",self.depth)
+        l.addWidget(form)
+        self.train_btn=QPushButton("Начать обучение"); self.train_btn.clicked.connect(self.start_training); l.addWidget(self.train_btn)
+        self.progress=QProgressBar(); l.addWidget(self.progress)
+        self.train_log=QTextEdit(); self.train_log.setReadOnly(True); l.addWidget(self.train_log,1)
+        return w
+
+    def _forecast_page(self):
+        w,l=self._page("Ручной прогноз","Введите финансовые показатели организации за последний доступный год.")
+        self.model_choice=QComboBox(); self.model_choice.addItems(["Add-Del + Ridge","Genetic Programming","Elastic Net","Ridge Regression"])
+        self.forecast_kinds=["adddel","gp","elasticnet","ridge"]
+        l.addWidget(QLabel("Модель")); l.addWidget(self.model_choice)
+        form=QGroupBox("Финансовые показатели"); grid=QFormLayout(form)
+        self.inputs={}
+        for feature in FEATURES:
+            spin=QDoubleSpinBox(); spin.setRange(-1e12,1e12); spin.setDecimals(2); spin.setMaximumWidth(260)
+            spin.setValue(0.0); self.inputs[feature]=spin
+            grid.addRow(feature,spin)
+        scroll=QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(form); l.addWidget(scroll,1)
+        btn=QPushButton("Рассчитать прогноз"); btn.clicked.connect(self.predict_manual); l.addWidget(btn)
+        self.forecast_result=QLabel("Результат появится здесь"); self.forecast_result.setStyleSheet("font-size:18pt;font-weight:700;color:#77b7ff;")
+        l.addWidget(self.forecast_result); l.addStretch()
+        return w
+
+    def _compare_page(self):
+        w,l=self._page("Сравнение качества","Сравниваются три основных метода исследования и базовая Ridge-модель.")
+        self.table=QTableWidget(0,7); self.table.setHorizontalHeaderLabels(["Метод","Val MAE","Val RMSE","Val R²","Test MAE","Test RMSE","Test R²"])
+        self.table.horizontalHeader().setStretchLastSection(True); l.addWidget(self.table)
+        tabs=QTabWidget()
+        self.metric_canvas=FigureCanvas(Figure(figsize=(8,3))); tabs.addTab(self.metric_canvas,"Метрики")
+        self.scatter_canvas=FigureCanvas(Figure(figsize=(8,3))); tabs.addTab(self.scatter_canvas,"Факт / прогноз")
+        self.history_canvas=FigureCanvas(Figure(figsize=(8,3))); tabs.addTab(self.history_canvas,"История обучения")
+        l.addWidget(tabs,1)
+        row=QHBoxLayout(); export=QPushButton("Экспорт CSV"); export.clicked.connect(self.export_results); row.addWidget(export); l.addLayout(row)
+        return w
+
+    def show_page(self,key): self.stack.setCurrentWidget(self.pages[key])
+
+    def load_data(self):
+        try:
+            self.splits=load_splits()
+            self.data_status.setText("Данные загружены: " + ", ".join(f"{k}: {len(v):,} строк" for k,v in self.splits.items()))
+            QMessageBox.information(self,"Данные","Выборки успешно загружены.")
+        except Exception as e:
+            QMessageBox.critical(self,"Ошибка загрузки",str(e))
+
+    def start_training(self):
+        if self.splits is None:
+            self.load_data()
+            if self.splits is None: return
+        algorithm={0:"adddel",1:"gp",2:"elasticnet",3:"ridge"}[self.alg.currentIndex()]
+        params={"sample_size":self.sample.value(),"alpha":self.alpha.value(),"epochs":self.epochs.value(),
+                "en_alpha":self.en_alpha.value(),"l1_ratio":self.l1_ratio.value(),"max_features":self.max_features.value(),
+                "population_size":self.pop.value(),"generations":self.gens.value(),"max_depth":self.depth.value(),"seed":42}
+        self.train_btn.setEnabled(False); self.progress.setValue(0); self.train_log.clear()
+        self.worker=TrainingWorker(self.splits,algorithm,params)
+        self.worker.progress.connect(self.on_progress); self.worker.completed.connect(self.on_completed)
+        self.worker.failed.connect(self.on_failed); self.worker.start()
+
+    def on_progress(self,value,message):
+        self.progress.setValue(value); self.train_log.append(message)
+
+    def on_completed(self,result):
+        self.train_btn.setEnabled(True); self.progress.setValue(100)
+        kind=result["algorithm"]; self.results[kind]=result
+        self.models[kind]=result["model_path"]
+        self.train_log.append(f"\nГотово. Файл модели: {result['model_path']}")
+        self.train_log.append(f"Validation: {result['validation']}")
+        self.train_log.append(f"Test: {result['test']}")
+        if result.get("formula"): self.train_log.append("Лучшая формула / состав признаков: "+result["formula"])
+        if result.get("features"): self.train_log.append("Используемые признаки: "+", ".join(result["features"]))
+        self.refresh_table()
+        QMessageBox.information(self,"Обучение завершено","Модель обучена и сохранена.")
+
+    def on_failed(self,message):
+        self.train_btn.setEnabled(True); self.train_log.append("ОШИБКА: "+message)
+        QMessageBox.critical(self,"Ошибка обучения",message)
+
+    def refresh_table(self):
+        labels={"adddel":"Add-Del + Ridge","gp":"Genetic Programming","elasticnet":"Elastic Net","ridge":"Ridge (baseline)"}
+        self.table.setRowCount(0)
+        for kind,res in self.results.items():
+            row=self.table.rowCount(); self.table.insertRow(row)
+            vals=[labels.get(kind,kind)]+[f"{res['validation'][m]:,.3f}" for m in ("MAE","RMSE","R2")]+[f"{res['test'][m]:,.3f}" for m in ("MAE","RMSE","R2")]
+            for c,v in enumerate(vals): self.table.setItem(row,c,QTableWidgetItem(v))
+        self.draw_charts()
+
+    def draw_charts(self):
+        if not hasattr(self,"metric_canvas"): return
+        names={"adddel":"Add-Del","gp":"GP","elasticnet":"Elastic Net","ridge":"Ridge"}
+        fig=self.metric_canvas.figure; fig.clear(); ax=fig.add_subplot(111)
+        keys=list(self.results); x=np.arange(len(keys)); width=0.25
+        for i,metric in enumerate(("MAE","RMSE")):
+            vals=[max(self.results[k]["validation"][metric],1e-9) for k in keys]
+            ax.bar(x+(i-0.5)*width, vals, width, label=f"Validation {metric}")
+        ax.set_yscale("log"); ax.set_xticks(x); ax.set_xticklabels([names.get(k,k) for k in keys],rotation=12); ax.set_title("MAE и RMSE на validation (логарифмическая шкала)"); ax.legend(); ax.grid(axis="y",alpha=.2)
+        ax2=ax.twinx(); r2=[self.results[k]["validation"]["R2"] for k in keys]; ax2.plot(x,r2,marker="o",linestyle="--",label="Validation R²"); ax2.set_ylabel("R²"); ax2.legend(loc="upper right"); fig.tight_layout(); self.metric_canvas.draw()
+        fig=self.scatter_canvas.figure; fig.clear(); ax=fig.add_subplot(111)
+        for k in keys:
+            r=self.results[k]; ax.scatter(r.get("actual_sample",[]),r.get("predicted_sample",[]),s=9,alpha=.35,label=names.get(k,k))
+        ax.set_xlabel("Фактическая выручка"); ax.set_ylabel("Предсказанная выручка"); ax.set_title("Фактические и предсказанные значения (validation)"); ax.legend(); ax.grid(alpha=.2); fig.tight_layout(); self.scatter_canvas.draw()
+        fig=self.history_canvas.figure; fig.clear(); ax=fig.add_subplot(111)
+        for k in keys:
+            hist=self.results[k].get("history",[])
+            if k=="gp":
+                vals=[h.get("best_fitness") for h in hist if isinstance(h,dict) and "best_fitness" in h]
+            elif k=="adddel":
+                vals=[h.get("mae") for h in hist if isinstance(h,dict) and "mae" in h]
+            else:
+                vals=[v for v in hist if isinstance(v,(int,float))]
+            if vals: ax.plot(range(1,len(vals)+1),vals,label=names.get(k,k))
+        ax.set_title("Изменение функции ошибки"); ax.set_xlabel("Шаг / поколение"); ax.set_ylabel("Ошибка в преобразованной шкале"); ax.legend(); ax.grid(alpha=.2); fig.tight_layout(); self.history_canvas.draw()
+
+    def predict_manual(self):
+        kind=self.forecast_kinds[self.model_choice.currentIndex()]
+        path=MODEL_DIR/f"manual_{kind}.pkl"
+        if not path.exists():
+            QMessageBox.warning(self,"Нет модели","Сначала обучите выбранную модель на странице «Обучение моделей»."); return
+        try:
+            loaded_kind,pre,model,features=load_model(path)
+            x=np.array([[self.inputs[f].value() for f in features]],dtype=float)
+            xp=pre.transform(x)
+            pred=float(inverse_signed_log(model.predict_transformed(xp))[0])
+            self.forecast_result.setText(f"Прогноз выручки: {pred:,.2f}")
+        except Exception as e:
+            QMessageBox.critical(self,"Ошибка прогноза",str(e))
+
+    def export_results(self):
+        if not self.results:
+            QMessageBox.information(self,"Нет результатов","Сначала обучите хотя бы одну модель."); return
+        path,_=QFileDialog.getSaveFileName(self,"Сохранить сравнение",str(RESULTS_DIR/"model_comparison.csv"),"CSV (*.csv)")
+        if not path: return
+        import pandas as pd
+        rows=[]
+        for kind,r in self.results.items():
+            rows.append({"model":kind,**{f"validation_{k}":v for k,v in r["validation"].items()},
+                         **{f"test_{k}":v for k,v in r["test"].items()}})
+        pd.DataFrame(rows).to_csv(path,index=False,encoding="utf-8-sig")
+        QMessageBox.information(self,"Экспорт","CSV сохранён.")
+
+def main():
+    app=QApplication(sys.argv); app.setStyleSheet(STYLE)
+    win=MainWindow(); win.show()
+    sys.exit(app.exec())
+
+if __name__=="__main__": main()
