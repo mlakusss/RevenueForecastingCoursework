@@ -54,7 +54,7 @@ class MainWindow(QMainWindow):
         sl.addWidget(brand); sl.addSpacing(25)
         self.stack = QStackedWidget()
         self.pages = {}
-        for key, label in [("home","Обзор"),("train","Обучение моделей"),("forecast","Прогноз"),("compare","Сравнение")]:
+        for key, label in [("home","Обзор"),("train","Обучение моделей"),("forecast","Прогноз"),("compare","Сравнение"),("analysis","Анализ ошибок")]:
             b = QPushButton(label); b.clicked.connect(lambda checked=False, k=key: self.show_page(k)); sl.addWidget(b)
         sl.addStretch()
         sl.addWidget(QLabel("Ручные алгоритмы\nNumPy · PySide6"))
@@ -63,6 +63,7 @@ class MainWindow(QMainWindow):
         self.pages["train"] = self._train_page()
         self.pages["forecast"] = self._forecast_page()
         self.pages["compare"] = self._compare_page()
+        self.pages["analysis"] = self._analysis_page()
         for p in self.pages.values(): self.stack.addWidget(p)
         self.show_page("home")
 
@@ -188,6 +189,98 @@ class MainWindow(QMainWindow):
         row=QHBoxLayout(); export=QPushButton("Экспорт CSV"); export.clicked.connect(self.export_results); row.addWidget(export); l.addLayout(row)
         return w
 
+    def _analysis_page(self):
+        w,l=self._page(
+            "Анализ ошибок",
+            "Диагностика прогноза на validation: график остатков, распределение ошибок и качество по группам выручки."
+        )
+        row=QHBoxLayout()
+        row.addWidget(QLabel("Модель для анализа:"))
+        self.analysis_model=QComboBox()
+        self.analysis_model.currentIndexChanged.connect(self.draw_error_analysis)
+        row.addWidget(self.analysis_model,1)
+        l.addLayout(row)
+
+        self.error_canvas=FigureCanvas(Figure(figsize=(10,5)))
+        l.addWidget(self.error_canvas,1)
+        self.analysis_note=QLabel(
+            "После обучения здесь появится диагностика. Группы формируются по тертилям фактической выручки "
+            "в диагностической выборке validation."
+        )
+        self.analysis_note.setWordWrap(True)
+        self.analysis_note.setObjectName("muted")
+        l.addWidget(self.analysis_note)
+        return w
+
+    def draw_error_analysis(self):
+        if not hasattr(self,"error_canvas"):
+            return
+        fig=self.error_canvas.figure
+        fig.clear()
+        if not self.analysis_model.count():
+            ax=fig.add_subplot(111)
+            ax.text(.5,.5,"Сначала обучите хотя бы одну модель",ha="center",va="center",transform=ax.transAxes)
+            ax.set_axis_off()
+            self.error_canvas.draw()
+            return
+
+        kind=self.analysis_model.currentData()
+        result=self.results.get(kind,{})
+        actual=np.asarray(result.get("actual_sample",[]),dtype=float)
+        predicted=np.asarray(result.get("predicted_sample",[]),dtype=float)
+        valid=np.isfinite(actual) & np.isfinite(predicted)
+        actual=actual[valid]
+        predicted=predicted[valid]
+        if not len(actual):
+            ax=fig.add_subplot(111)
+            ax.text(.5,.5,"Нет диагностических прогнозов",ha="center",va="center",transform=ax.transAxes)
+            ax.set_axis_off()
+            self.error_canvas.draw()
+            return
+
+        residual=predicted-actual
+        axes=fig.subplots(1,3)
+        axes[0].scatter(predicted, residual, s=10, alpha=.3)
+        axes[0].axhline(0,linestyle="--",linewidth=1)
+        axes[0].set_title("Остатки относительно прогноза")
+        axes[0].set_xlabel("Предсказанная выручка")
+        axes[0].set_ylabel("Прогноз − факт")
+        axes[0].ticklabel_format(style="plain",axis="both",useOffset=False)
+        axes[0].grid(alpha=.2)
+
+        axes[1].hist(residual,bins=40)
+        axes[1].axvline(0,linestyle="--",linewidth=1)
+        axes[1].set_title("Распределение остатков")
+        axes[1].set_xlabel("Прогноз − факт")
+        axes[1].set_ylabel("Количество наблюдений")
+        axes[1].grid(axis="y",alpha=.2)
+
+        q1,q2=np.quantile(actual,[1/3,2/3])
+        masks=[actual<=q1,(actual>q1)&(actual<=q2),actual>q2]
+        labels=["Низкая","Средняя","Высокая"]
+        group_mae=[]
+        group_counts=[]
+        for mask in masks:
+            group_counts.append(int(mask.sum()))
+            group_mae.append(float(np.mean(np.abs(residual[mask]))) if mask.any() else 0.0)
+        axes[2].bar(labels,group_mae)
+        axes[2].set_title("MAE по масштабу выручки")
+        axes[2].set_ylabel("MAE")
+        axes[2].ticklabel_format(style="plain",axis="y",useOffset=False)
+        axes[2].grid(axis="y",alpha=.2)
+        for i,(value,count) in enumerate(zip(group_mae,group_counts)):
+            axes[2].text(i,value,f"{value:,.0f}\\n(n={count})",ha="center",va="bottom",fontsize=8)
+
+        fig.tight_layout()
+        self.error_canvas.draw()
+        self.analysis_note.setText(
+            f"Показано наблюдений: {len(actual):,}. Остаток = прогноз − факт. "
+            f"Средний остаток: {np.mean(residual):,.2f}; медиана абсолютной ошибки: "
+            f"{np.median(np.abs(residual)):,.2f}. Группы выручки разбиты по 33-м и 67-м процентилям "
+            "диагностической выборки validation. Для устойчивости к выбросам графики используют ограниченную "
+            "случайную выборку до 1 200 объектов, а не весь validation."
+        )
+
     def show_page(self,key): self.stack.setCurrentWidget(self.pages[key])
 
     def load_data(self):
@@ -253,7 +346,17 @@ class MainWindow(QMainWindow):
             row=self.table.rowCount(); self.table.insertRow(row)
             vals=[labels.get(kind,kind)]+[f"{res['validation'][m]:,.3f}" for m in ("MAE","RMSE","R2")]+[f"{res['test'][m]:,.3f}" for m in ("MAE","RMSE","R2")]
             for c,v in enumerate(vals): self.table.setItem(row,c,QTableWidgetItem(v))
+        current=self.analysis_model.currentData() if hasattr(self,"analysis_model") else None
+        self.analysis_model.blockSignals(True)
+        self.analysis_model.clear()
+        labels={"adddel":"Add-Del + Ridge","gp":"Genetic Programming","elasticnet":"Elastic Net","ridge":"Ridge Regression"}
+        for kind in self.results:
+            self.analysis_model.addItem(labels.get(kind,kind),kind)
+        if current in self.results:
+            self.analysis_model.setCurrentIndex(self.analysis_model.findData(current))
+        self.analysis_model.blockSignals(False)
         self.draw_charts()
+        self.draw_error_analysis()
 
     def draw_charts(self):
         if not hasattr(self,"metric_canvas"): return
