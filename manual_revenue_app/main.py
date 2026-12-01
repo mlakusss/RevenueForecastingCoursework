@@ -239,21 +239,21 @@ class MainWindow(QMainWindow):
             return
 
         residual=predicted-actual
-        axes=fig.subplots(1,3)
-        axes[0].scatter(predicted, residual, s=10, alpha=.3)
-        axes[0].axhline(0,linestyle="--",linewidth=1)
-        axes[0].set_title("Остатки относительно прогноза")
-        axes[0].set_xlabel("Предсказанная выручка")
-        axes[0].set_ylabel("Прогноз − факт")
-        axes[0].ticklabel_format(style="plain",axis="both",useOffset=False)
-        axes[0].grid(alpha=.2)
+        axes=fig.subplots(2,2)
+        axes[0,0].scatter(predicted, residual, s=10, alpha=.3)
+        axes[0,0].axhline(0,linestyle="--",linewidth=1)
+        axes[0,0].set_title("Остатки относительно прогноза")
+        axes[0,0].set_xlabel("Предсказанная выручка")
+        axes[0,0].set_ylabel("Прогноз − факт")
+        axes[0,0].ticklabel_format(style="plain",axis="both",useOffset=False)
+        axes[0,0].grid(alpha=.2)
 
-        axes[1].hist(residual,bins=40)
-        axes[1].axvline(0,linestyle="--",linewidth=1)
-        axes[1].set_title("Распределение остатков")
-        axes[1].set_xlabel("Прогноз − факт")
-        axes[1].set_ylabel("Количество наблюдений")
-        axes[1].grid(axis="y",alpha=.2)
+        axes[0,1].hist(residual,bins=40)
+        axes[0,1].axvline(0,linestyle="--",linewidth=1)
+        axes[0,1].set_title("Распределение остатков")
+        axes[0,1].set_xlabel("Прогноз − факт")
+        axes[0,1].set_ylabel("Количество наблюдений")
+        axes[0,1].grid(axis="y",alpha=.2)
 
         q1,q2=np.quantile(actual,[1/3,2/3])
         masks=[actual<=q1,(actual>q1)&(actual<=q2),actual>q2]
@@ -263,22 +263,42 @@ class MainWindow(QMainWindow):
         for mask in masks:
             group_counts.append(int(mask.sum()))
             group_mae.append(float(np.mean(np.abs(residual[mask]))) if mask.any() else 0.0)
-        axes[2].bar(labels,group_mae)
-        axes[2].set_title("MAE по масштабу выручки")
-        axes[2].set_ylabel("MAE")
-        axes[2].ticklabel_format(style="plain",axis="y",useOffset=False)
-        axes[2].grid(axis="y",alpha=.2)
+        axes[1,0].bar(labels,group_mae)
+        axes[1,0].set_title("MAE по масштабу выручки")
+        axes[1,0].set_ylabel("MAE")
+        axes[1,0].ticklabel_format(style="plain",axis="y",useOffset=False)
+        axes[1,0].grid(axis="y",alpha=.2)
         for i,(value,count) in enumerate(zip(group_mae,group_counts)):
-            axes[2].text(i,value,f"{value:,.0f}\n(n={count})",ha="center",va="bottom",fontsize=8)
+            axes[1,0].text(i,value,f"{value:,.0f}\\n(n={count})",ha="center",va="bottom",fontsize=8)
+
+        # При нулевой фактической выручке относительная ошибка не определена.
+        nonzero_actual = np.abs(actual) > 1e-12
+        relative_error = np.abs(residual[nonzero_actual]) / np.abs(actual[nonzero_actual]) * 100
+        thresholds = [10, 20, 50]
+        shares = [
+            float(np.mean(relative_error <= threshold) * 100)
+            for threshold in thresholds
+        ] if len(relative_error) else [0.0, 0.0, 0.0]
+        axes[1,1].bar(["≤ 10%","≤ 20%","≤ 50%"],shares)
+        axes[1,1].set_ylim(0,100)
+        axes[1,1].set_title("Доля прогнозов с относительной ошибкой")
+        axes[1,1].set_ylabel("Объекты, %")
+        axes[1,1].grid(axis="y",alpha=.2)
+        for i,value in enumerate(shares):
+            axes[1,1].text(i,value+1,f"{value:.1f}%",ha="center",va="bottom",fontsize=9)
 
         fig.tight_layout()
         self.error_canvas.draw()
+        excluded_zero = int((~nonzero_actual).sum())
         self.analysis_note.setText(
             f"Показано наблюдений: {len(actual):,}. Остаток = прогноз − факт. "
             f"Средний остаток: {np.mean(residual):,.2f}; медиана абсолютной ошибки: "
             f"{np.median(np.abs(residual)):,.2f}. Группы выручки разбиты по 33-м и 67-м процентилям "
-            "диагностической выборки validation. Для устойчивости к выбросам графики используют ограниченную "
-            "случайную выборку до 1 200 объектов, а не весь validation."
+            "диагностической выборки validation. "
+            f"Относительная точность рассчитана для {len(relative_error):,} объектов; "
+            f"исключено объектов с нулевой фактической выручкой: {excluded_zero}. "
+            "Показатели ≤ 10%, ≤ 20% и ≤ 50% — доля объектов, у которых абсолютная относительная ошибка "
+            "не превышает соответствующий порог. Диагностика использует выборку до 1 200 объектов."
         )
 
     def show_page(self,key): self.stack.setCurrentWidget(self.pages[key])
