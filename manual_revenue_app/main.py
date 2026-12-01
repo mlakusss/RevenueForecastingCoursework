@@ -203,11 +203,12 @@ class MainWindow(QMainWindow):
         row.addWidget(self.analysis_model,1)
         l.addLayout(row)
 
-        self.error_canvas=FigureCanvas(Figure(figsize=(10,4.4)))
+        self.error_canvas=FigureCanvas(Figure(figsize=(10,6.8)))
         l.addWidget(self.error_canvas,1)
-        self.group_table=QTableWidget(0,5)
+        self.group_table=QTableWidget(0,6)
         self.group_table.setHorizontalHeaderLabels([
-            "Масштаб выручки", "Наблюдений", "MAE", "Медиана |ошибки|", "Ошибка ≤ 20%"
+            "Масштаб выручки", "Наблюдений", "MAE", "Медиана |ошибки|",
+            "Медиана относит. ошибки", "Ошибка ≤ 20%"
         ])
         self.group_table.horizontalHeader().setStretchLastSection(True)
         self.group_table.verticalHeader().setVisible(False)
@@ -249,7 +250,7 @@ class MainWindow(QMainWindow):
             return
 
         residual=predicted-actual
-        axes=fig.subplots(2,2)
+        axes=fig.subplots(3,2)
         axes[0,0].scatter(predicted, residual, s=10, alpha=.3)
         axes[0,0].axhline(0,linestyle="--",linewidth=1)
         axes[0,0].set_title("Остатки относительно прогноза")
@@ -271,6 +272,7 @@ class MainWindow(QMainWindow):
         group_mae=[]
         group_counts=[]
         group_stats=[]
+        group_median_relative=[]
         for mask in masks:
             count=int(mask.sum())
             group_counts.append(count)
@@ -280,8 +282,10 @@ class MainWindow(QMainWindow):
             group_mae.append(mae)
             group_nonzero=np.abs(actual[mask]) > 1e-12
             group_relative=(abs_errors[group_nonzero] / np.abs(actual[mask][group_nonzero]) * 100)
+            median_relative=float(np.median(group_relative)) if len(group_relative) else float("nan")
             within_20=float(np.mean(group_relative <= 20) * 100) if len(group_relative) else float("nan")
-            group_stats.append((count,mae,median_ae,within_20))
+            group_median_relative.append(median_relative)
+            group_stats.append((count,mae,median_ae,median_relative,within_20))
         axes[1,0].bar(labels,group_mae)
         axes[1,0].set_title("MAE по масштабу выручки")
         axes[1,0].set_ylabel("MAE")
@@ -306,11 +310,20 @@ class MainWindow(QMainWindow):
         for i,value in enumerate(shares):
             axes[1,1].text(i,value+1,f"{value:.1f}%",ha="center",va="bottom",fontsize=9)
 
+        axes[2,0].bar(labels,group_median_relative)
+        axes[2,0].set_title("Медианная относительная ошибка по группам")
+        axes[2,0].set_ylabel("Абсолютная ошибка, % от факта")
+        axes[2,0].grid(axis="y",alpha=.2)
+        for i,value in enumerate(group_median_relative):
+            if np.isfinite(value):
+                axes[2,0].text(i,value,f"{value:.1f}%",ha="center",va="bottom",fontsize=9)
+        axes[2,1].axis("off")
+
         fig.tight_layout()
         self.error_canvas.draw()
 
         self.group_table.setRowCount(0)
-        for label, (count, mae, median_ae, within_20) in zip(labels, group_stats):
+        for label, (count, mae, median_ae, median_relative, within_20) in zip(labels, group_stats):
             row=self.group_table.rowCount()
             self.group_table.insertRow(row)
             values=[
@@ -318,6 +331,7 @@ class MainWindow(QMainWindow):
                 f"{count:,}",
                 f"{mae:,.2f}",
                 f"{median_ae:,.2f}",
+                f"{median_relative:.1f}%" if np.isfinite(median_relative) else "н/д",
                 f"{within_20:.1f}%" if np.isfinite(within_20) else "н/д",
             ]
             for column,value in enumerate(values):
@@ -332,7 +346,9 @@ class MainWindow(QMainWindow):
             f"Относительная точность рассчитана для {len(relative_error):,} объектов; "
             f"исключено объектов с нулевой фактической выручкой: {excluded_zero}. "
             "Показатели ≤ 10%, ≤ 20% и ≤ 50% — доля объектов, у которых абсолютная относительная ошибка "
-            "не превышает соответствующий порог. Диагностика использует выборку до 1 200 объектов."
+            "не превышает соответствующий порог. Медианная относительная ошибка по группам рассчитывается "
+            "как медиана абсолютной ошибки, делённой на модуль фактической выручки; нулевые значения "
+            "исключаются. Диагностика использует выборку до 1 200 объектов."
         )
 
     def show_page(self,key): self.stack.setCurrentWidget(self.pages[key])
