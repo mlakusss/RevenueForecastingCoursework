@@ -1,0 +1,1 @@
+max(line_2400, max(line_2400, neg(line_2120)))

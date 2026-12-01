@@ -1,0 +1,54 @@
+{
+    "algorithm": "Genetic Programming",
+    "library": "gplearn",
+    "number_of_runs": 5,
+    "random_states": [
+        42,
+        123,
+        2024,
+        7,
+        100
+    ],
+    "training_sample_size": 50000,
+    "features": [
+        "line_1600",
+        "line_1700",
+        "line_1200",
+        "line_2500",
+        "line_2400",
+        "line_2300",
+        "line_1300",
+        "line_1250",
+        "line_2200",
+        "line_1500",
+        "line_1520",
+        "line_2120",
+        "line_2350",
+        "line_2410",
+        "line_1210"
+    ],
+    "excluded_feature": "line_2110",
+    "best_random_state": 2024,
+    "best_formula": "max(sqrt(mul(line_2200, line_2300)), abs(line_2120))",
+    "formula_frequency": {
+        "max(line_2400, max(line_2400, neg(line_2120)))": 1,
+        "max(abs(line_2120), line_2400)": 1,
+        "max(sqrt(mul(line_2200, line_2300)), abs(line_2120))": 1,
+        "max(div(line_2120, -0.994), abs(line_2400))": 1,
+        "max(abs(neg(line_2120)), line_2500)": 1
+    },
+    "validation_mae_mean": 99609.78052091975,
+    "validation_mae_std": 1543.6434263248289,
+    "validation_rmse_mean": 2987095.217622455,
+    "validation_r2_mean": 0.7080331852818075,
+    "best_test_metrics": {
+        "MAE": 88570.63611556952,
+        "RMSE": 1818451.0533172025,
+        "R2": 0.7877523945948608
+    },
+    "baseline_test_metrics": {
+        "MAE": 74136.93293272903,
+        "RMSE": 1794025.954673623,
+        "R2": 0.7934158434859587
+    }
+}

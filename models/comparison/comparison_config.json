@@ -1,0 +1,27 @@
+{
+    "train_size": 1043370,
+    "validation_size": 223579,
+    "train_validation_size": 1266949,
+    "test_size": 223580,
+    "common_test_size": 216007,
+    "features_count": 17,
+    "add_del_features": [
+        "line_2110",
+        "line_2410",
+        "line_1300",
+        "line_2300"
+    ],
+    "ridge_alpha": 0.1,
+    "elastic_alpha": 0.001,
+    "elastic_l1_ratio": 0.9,
+    "target_transform": "signed_log",
+    "feature_transform": "signed_log",
+    "prediction_clipping": true,
+    "target_transformed_min": -13.333670756784352,
+    "target_transformed_max": 22.48908367750066,
+    "clipped_predictions": {
+        "elastic_net": 0,
+        "ridge_all": 0,
+        "ridge_add_del": 0
+    }
+}

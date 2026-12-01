@@ -1,0 +1,6 @@
+﻿random_state,formula,validation_mae,validation_rmse,validation_r2,length,depth,time_seconds
+2024,"max(sqrt(mul(line_2200, line_2300)), abs(line_2120))",97742.8534,2973326.0732,0.710755,7,3,17.97
+7,"max(div(line_2120, -0.994), abs(line_2400))",98106.7435,2926867.9803,0.719723,6,2,16.77
+123,"max(abs(line_2120), line_2400)",100718.6669,3011745.4441,0.703232,4,2,15.7
+42,"max(line_2400, max(line_2400, neg(line_2120)))",100718.6669,3011745.4441,0.703232,6,3,18.01
+100,"max(abs(neg(line_2120)), line_2500)",100761.972,3011791.1464,0.703223,5,3,15.92

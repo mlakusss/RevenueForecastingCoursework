@@ -1,0 +1,15 @@
+{
+    "selected_features": [
+        "line_2110",
+        "line_2410",
+        "line_1300",
+        "line_2300"
+    ],
+    "ridge_alpha": 0.1,
+    "feature_transform": "signed_log",
+    "target_transform": "signed_log",
+    "clip_predictions": true,
+    "target_transformed_min": -13.333670756784352,
+    "target_transformed_max": 22.48908367750066,
+    "min_improvement": 0.0001
+}

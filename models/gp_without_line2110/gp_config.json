@@ -1,0 +1,44 @@
+{
+    "algorithm": "Genetic Programming",
+    "library": "gplearn",
+    "population_size": 1000,
+    "generations": 15,
+    "training_sample_size": 50000,
+    "features": [
+        "line_1600",
+        "line_1700",
+        "line_1200",
+        "line_2500",
+        "line_2400",
+        "line_2300",
+        "line_1300",
+        "line_1250",
+        "line_2200",
+        "line_1500",
+        "line_1520",
+        "line_2120",
+        "line_2350",
+        "line_2410",
+        "line_1210"
+    ],
+    "excluded_feature": "line_2110",
+    "target": "revenue_target",
+    "formula": "max(line_2400, max(line_2400, neg(line_2120)))",
+    "formula_length": 6,
+    "formula_depth": 3,
+    "validation_metrics": {
+        "MAE": 100718.66686942871,
+        "RMSE": 3011745.444099582,
+        "R2": 0.7032320728014043
+    },
+    "test_metrics": {
+        "MAE": 89954.94180281194,
+        "RMSE": 1826156.3828727081,
+        "R2": 0.7859498685743637
+    },
+    "baseline_metrics": {
+        "MAE": 74136.93293272903,
+        "RMSE": 1794025.954673623,
+        "R2": 0.7934158434859587
+    }
+}

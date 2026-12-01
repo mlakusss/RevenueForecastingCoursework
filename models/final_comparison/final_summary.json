@@ -1,0 +1,27 @@
+{
+    "test_sample_size": 216007,
+    "best_model_by_mae": "Previous year revenue",
+    "best_model_mae": 74136.933,
+    "best_model_rmse": 1794025.955,
+    "best_model_r2": 0.793416,
+    "gp_without_line_2110_mae": 88570.636116,
+    "previous_year_baseline_mae": 74136.932933,
+    "gp_mae_difference": 14433.70318299999,
+    "gp_mae_difference_percent": 19.46897802751593,
+    "gp_stability": {
+        "number_of_runs": 5,
+        "random_states": [
+            2024,
+            7,
+            123,
+            42,
+            100
+        ],
+        "validation_mae_mean": 99609.78054,
+        "validation_mae_std": 1380.6766724302636,
+        "validation_mae_cv_percent": 1.3860854475789446,
+        "best_random_state": 2024,
+        "best_validation_mae": 97742.8534,
+        "best_formula": "max(sqrt(mul(line_2200, line_2300)), abs(line_2120))"
+    }
+}

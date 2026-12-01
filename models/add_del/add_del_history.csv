@@ -1,0 +1,5 @@
+iteration,action,feature,feature_count,validation_mae
+1,ADD_FIRST,line_2110,1,1.2813044654357824
+2,ADD,line_2410,2,1.2801578990851323
+3,ADD,line_1300,3,1.2795904073053996
+4,ADD,line_2300,4,1.279202282162388

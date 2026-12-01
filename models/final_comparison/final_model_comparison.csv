@@ -1,0 +1,8 @@
+﻿rank,model,method,features,mae,rmse,r2,comment
+1,Previous year revenue,Baseline,line_2110,74136.933,1794025.955,0.793416,Выручка 2024 года используется как прогноз на 2025 год
+2,Genetic Programming (with line_2110),Genetic Programming,line_2110,74136.933,1794025.955,0.793416,GP выбрал тривиальную формулу line_2110
+3,Genetic Programming (without line_2110),Genetic Programming,15 financial features,88570.636,1818451.0,0.787752,"Лучшая модель по validation MAE, random_state=2024"
+4,Elastic Net,Linear regression,All features,96480.54,2337370.452,0.649333,Регуляризованная линейная модель
+5,Ridge,Linear regression,All features,97003.626,2348446.0,0.646002,Ridge-регрессия со всеми признаками
+6,Ridge + Add-Del,Feature selection + Ridge,4 selected features,139828.806,2968345.46,0.434453,Ridge после пошагового отбора признаков
+7,Median baseline,Baseline,None,206890.209,3952079.906,-0.002515,Прогноз медианой целевой переменной
