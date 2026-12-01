@@ -311,10 +311,19 @@ class ManualGeneticProgramming:
                            "max_depth": self.max_depth, "seed": self.seed}}
 
 
-def save_model(path, kind, preprocessor, model, features):
+def save_model(path, kind, preprocessor, model, features, metadata=None):
+    """Сохраняет модель, препроцессор, признаки и результаты последнего обучения."""
     with open(path, "wb") as f:
         pickle.dump({"kind": kind, "preprocessor": preprocessor.state(),
-                     "model": model.state(), "features": list(features)}, f)
+                     "model": model.state(), "features": list(features),
+                     "metadata": metadata or {}}, f)
+
+
+def load_model_metadata(path):
+    """Возвращает сохранённые метрики и диагностические данные, если они есть."""
+    with open(path, "rb") as f:
+        payload = pickle.load(f)
+    return payload.get("metadata", {})
 
 
 def load_model(path):
