@@ -282,6 +282,21 @@ class ManualGeneticProgramming:
     def predict(self, X):
         return inverse_signed_log(self.predict_transformed(X))
 
+    def used_feature_indices(self):
+        """Индексы признаков, реально встречающихся в итоговом дереве GP."""
+        used = set()
+
+        def visit(node):
+            if node is None:
+                return
+            if node.op == "var":
+                used.add(int(node.value))
+            visit(node.left)
+            visit(node.right)
+
+        visit(self.best_tree_)
+        return sorted(used)
+
     def formula(self, feature_names):
         def fmt(node):
             if node.op == "var": return feature_names[int(node.value)]
