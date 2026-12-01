@@ -107,7 +107,7 @@ class MainWindow(QMainWindow):
         f.addRow("Add-Del максимум признаков",self.max_features)
         f.addRow("GP размер популяции",self.pop); f.addRow("GP поколения",self.gens); f.addRow("GP глубина дерева",self.depth)
         l.addWidget(form)
-        note = QLabel("GP оценивает приспособленность на фиксированной подвыборке до 2 500 строк для ускорения эволюции. Validation и Test используются полностью.")
+        note = QLabel("Add-Del выбирает признаки на внутренней подвыборке до 5 000 строк, затем Ridge обучается на заданном объёме train. GP оценивает приспособленность на фиксированной подвыборке до 2 500 строк. Validation и Test используются полностью.")
         note.setWordWrap(True); note.setObjectName("muted"); l.addWidget(note)
         self.train_btn=QPushButton("Начать обучение"); self.train_btn.clicked.connect(self.start_training); l.addWidget(self.train_btn)
         self.progress=QProgressBar(); l.addWidget(self.progress)
@@ -269,7 +269,7 @@ class MainWindow(QMainWindow):
         # Поэтому отображаем их на отдельных осях, не сравнивая значения напрямую.
         fig=self.history_canvas.figure; fig.clear()
         plot_specs = [
-            ("adddel", "Add-Del: MAE отбора признаков", "mae"),
+            ("adddel", "Add-Del: MAE отбора (signed-log)", "mae"),
             ("gp", "GP: fitness", "best_fitness"),
             ("elasticnet", "Elastic Net: функция потерь", "loss"),
             ("ridge", "Ridge: функция потерь", "loss"),
